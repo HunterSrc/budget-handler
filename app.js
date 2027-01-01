@@ -89,7 +89,8 @@ async function renderMese() {
     const subNote = inc && e.isSalary && e.note === 'Stipendio' ? '' : e.note;
     h += `<div class="row" data-entry="${esc(e.id)}" style="cursor:pointer"><div class="main"><div class="title">${esc(title)}</div>
       <div class="sub">${esc(fmtDate(e.date))}${subNote ? ' · ' + esc(subNote) : ''}</div></div>
-      <div class="amt ${inc ? 'pos' : ''}">${inc ? '+' : '−'}${fmt(e.amount)}</div></div>`;
+      <div class="amt ${inc ? 'pos' : ''}">${inc ? '+' : '−'}${fmt(e.amount)}</div>
+      <button class="del-btn" type="button" data-del="${esc(e.id)}" aria-label="Elimina movimento">🗑</button></div>`;
   });
   h += `</div><button class="btn block" id="newmonth">＋ Nuovo mese (${esc(monthLabel(nextId(months[months.length - 1] || id)))})</button>`;
   view.innerHTML = h;
@@ -131,7 +132,37 @@ async function renderMese() {
     };
   });
   view.querySelectorAll('[data-entry]').forEach((el) => {
-    el.onclick = () => entryForm(entries.find((x) => String(x.id) === el.dataset.entry));
+    el.onclick = (ev) => {
+      if (ev.target.closest('.del-btn')) return;
+      entryForm(entries.find((x) => String(x.id) === el.dataset.entry));
+    };
+  });
+  view.querySelectorAll('[data-del]').forEach((btn) => {
+    btn.onclick = (ev) => {
+      ev.stopPropagation();
+      const entry = entries.find((x) => String(x.id) === btn.dataset.del);
+      if (!entry) return;
+      const copy = {
+        monthId: entry.monthId,
+        date: entry.date,
+        type: entry.type,
+        amount: entry.amount,
+        categoryId: entry.categoryId,
+        note: entry.note || ''
+      };
+      if (entry.isSalary) copy.isSalary = true;
+      guard(async () => {
+        await S.deleteEntry(entry.id);
+        await render();
+        toast('Movimento eliminato', {
+          label: 'Annulla',
+          onClick: () => guard(async () => {
+            await S.addEntry(copy);
+            await render();
+          })
+        });
+      });
+    };
   });
   $('#newmonth').onclick = () => guard(async () => {
     const nid = nextId(months[months.length - 1] || id);
