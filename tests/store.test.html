@@ -119,6 +119,20 @@ async function throws(fn, name) { try { await fn(); ok(false, name); } catch (e)
   var mayEntries = await S.listEntries('2027-05');
   eq([mayEntries.length, mayEntries[0].amount, mayEntries[0].isSalary], [1, 1500, true], 'primo mese creato con salary>0 riceve stipendio');
 
+  // Tema (localStorage)
+  localStorage.removeItem('budget-family-theme');
+  eq(S.getTheme(), 'auto', 'theme default auto');
+  eq(S.setTheme('dark'), 'dark', 'setTheme dark');
+  eq(S.getTheme(), 'dark', 'getTheme dark');
+  eq(localStorage.getItem('budget-family-theme'), 'dark', 'theme salvato in localStorage');
+  eq(S.setTheme('light'), 'light', 'setTheme light');
+  eq(S.getTheme(), 'light', 'getTheme light');
+  eq(S.setTheme('invalid'), 'auto', 'setTheme invalido fallback auto');
+  eq(S.getTheme(), 'auto', 'getTheme dopo fallback auto');
+  localStorage.setItem('budget-family-theme', 'bogus');
+  eq(S.getTheme(), 'auto', 'getTheme con valore corrotto in localStorage fallback auto');
+  localStorage.removeItem('budget-family-theme');
+
   await delDb(DB);
 })().catch(function (e) { ok(false, 'eccezione: ' + (e && e.stack || e)); }).then(function () {
   document.getElementById('sum').textContent = 'Totale: ' + pass + ' PASS, ' + fail + ' FAIL';

@@ -329,10 +329,25 @@
     });
   }
 
+  var THEME_KEY = 'budget-family-theme';
+  function normTheme(t) {
+    return (t === 'light' || t === 'dark' || t === 'auto') ? t : 'auto';
+  }
+  function getTheme() {
+    try { return normTheme(localStorage.getItem(THEME_KEY)); }
+    catch (e) { return 'auto'; }
+  }
+  function setTheme(t) {
+    var v = normTheme(t);
+    try { localStorage.setItem(THEME_KEY, v); } catch (e) {}
+    return v;
+  }
+
   window.BudgetStore = {
     init: init, getCategories: getCategories, saveCategory: saveCategory, archiveCategory: archiveCategory,
     listMonths: listMonths, getMonth: getMonth, setOpeningBalance: setOpeningBalance, setBudget: setBudget,
     getSalary: getSalary, setSalary: setSalary,
+    getTheme: getTheme, setTheme: setTheme,
     addEntry: addEntry, updateEntry: updateEntry, deleteEntry: deleteEntry, listEntries: listEntries,
     computeMonth: computeMonth, computeYear: computeYear,
     exportBackup: exportBackup, shareBackup: shareBackup, importBackup: importBackup,
