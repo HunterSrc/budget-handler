@@ -5,6 +5,7 @@ const $ = (s) => document.querySelector(s);
 const view = $('#view'), modal = $('#modal'), fab = $('#fab');
 const state = { tab: 'mese', monthId: null, year: null };
 let cats = [];
+let salary = 0;
 
 const eur = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' });
 const fmt = (n) => eur.format(Number(n) || 0);
@@ -51,22 +52,24 @@ async function renderMese() {
     <div class="kpi"><small>Speso</small><b>${fmt(m.spent)}</b></div>
     <div class="kpi"><small>Speso previsto</small><b>${fmt(m.plannedSpent)}</b></div></div>
     <div class="rem"><div><small class="note">Rimanenza reale</small><div class="big ${cls(m.remaining)}">${fmt(m.remaining)}</div></div>
-    <div style="text-align:right"><small class="note">Prevista</small><div class="amt ${cls(m.plannedRemaining)}">${fmt(m.plannedRemaining)}</div></div></div></div>`;
+    <div style="text-align:right"><small class="note">Prevista</small><div class="planned ${cls(m.plannedRemaining)}">${fmt(m.plannedRemaining)}</div></div></div></div>`;
 
   h += '<h2>Categorie</h2><div class="card">';
   if (!m.byCategory.length) h += '<div class="empty">Nessuna categoria</div>';
   m.byCategory.forEach((c) => {
     const pct = c.budget > 0 ? Math.min(100, (c.spent / c.budget) * 100) : (c.spent > 0 ? 100 : 0);
-    h += `<div class="cat" data-cat="${esc(c.categoryId)}"><div class="top"><span>${esc(c.name)}</span>
-      <span class="amt ${c.over ? 'neg' : ''}">${fmt(c.spent)} <span class="note">/ ${fmt(c.budget)}</span></span></div>
+    h += `<div class="cat" data-cat="${esc(c.categoryId)}"><div class="top"><span class="name">${esc(c.name)}</span>
+      <span class="amt ${c.over ? 'neg' : ''}">${fmt(c.spent)} <span class="budget">/ ${fmt(c.budget)}</span></span></div>
       <div class="bar ${c.over ? 'over' : ''}"><i style="width:${pct}%"></i></div></div>`;
   });
   h += '</div><h2>Movimenti</h2><div class="card">';
   if (!entries.length) h += '<div class="empty">Nessun movimento. Tocca + per aggiungerne uno.</div>';
   entries.forEach((e) => {
     const inc = e.type === 'income';
-    h += `<div class="row" data-entry="${esc(e.id)}" style="cursor:pointer"><div class="main"><div>${esc(inc ? 'Entrata' : catName(e.categoryId))}</div>
-      <div class="sub">${esc(fmtDate(e.date))}${e.note ? ' · ' + esc(e.note) : ''}</div></div>
+    const title = inc ? (e.isSalary ? 'Stipendio' : 'Entrata') : catName(e.categoryId);
+    const subNote = inc && e.isSalary && e.note === 'Stipendio' ? '' : e.note;
+    h += `<div class="row" data-entry="${esc(e.id)}" style="cursor:pointer"><div class="main"><div class="title">${esc(title)}</div>
+      <div class="sub">${esc(fmtDate(e.date))}${subNote ? ' · ' + esc(subNote) : ''}</div></div>
       <div class="amt ${inc ? 'pos' : ''}">${inc ? '+' : '−'}${fmt(e.amount)}</div></div>`;
   });
   h += `</div><button class="btn block" id="newmonth">＋ Nuovo mese (${esc(monthLabel(nextId(months[months.length - 1] || id)))})</button>`;
@@ -105,22 +108,57 @@ function entryForm(entry) {
   const edit = !!entry;
   const e = entry || { type: 'expense', amount: '', categoryId: null, date: defaultDate(), note: '' };
   let type = e.type;
+  let isSal = edit ? !!e.isSalary : (type === 'income');
   const active = cats.filter((c) => !c.archived || c.id === e.categoryId);
   const opts = active.map((c) => `<option value="${esc(c.id)}" ${c.id === e.categoryId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')
     + `<option value="" ${e.categoryId == null && edit ? 'selected' : ''}>Senza categoria</option>`;
   const sh = openModal(`<h3>${edit ? 'Modifica movimento' : 'Nuovo movimento'}</h3>
     <div class="seg"><button data-t="expense">Spesa</button><button data-t="income">Entrata</button></div>
     <label>Importo (€)</label><input id="f-a" inputmode="decimal" placeholder="0,00" value="${esc(String(e.amount).replace('.', ','))}">
+    <div id="f-sw"><label>Voce</label><div class="seg"><button data-s="1">Stipendio</button><button data-s="0">Altra entrata</button></div></div>
     <div id="f-catw"><label>Categoria</label><select id="f-c">${opts}</select></div>
     <label>Data</label><input id="f-d" type="date" value="${esc(e.date)}">
     <label>Nota</label><input id="f-note" value="${esc(e.note || '')}" placeholder="Facoltativa">
     <div class="actions">${edit ? '<button class="btn danger" id="f-del">Elimina</button>' : ''}<button class="btn" id="f-x">Annulla</button><button class="btn primary" id="f-ok">Salva</button></div>`);
   const sync = () => {
-    sh.querySelectorAll('.seg button').forEach((b) => b.classList.toggle('on', b.dataset.t === type));
+    sh.querySelectorAll('.seg button[data-t]').forEach((b) => b.classList.toggle('on', b.dataset.t === type));
+    sh.querySelectorAll('#f-sw button').forEach((b) => b.classList.toggle('on', (b.dataset.s === '1') === isSal));
+    sh.querySelector('#f-sw').hidden = type !== 'income';
     sh.querySelector('#f-catw').hidden = type === 'income';
   };
-  sh.querySelectorAll('.seg button').forEach((b) => { b.onclick = () => { type = b.dataset.t; sync(); }; });
-  sync();
+  const amtEl = sh.querySelector('#f-a'), noteEl = sh.querySelector('#f-note');
+  const applySal = () => {
+    if (type === 'income' && isSal) {
+      noteEl.value = 'Stipendio';
+      if (!edit && salary > 0 && (amtEl.value === '' || amtEl.dataset.auto)) {
+        amtEl.value = String(salary).replace('.', ',');
+        amtEl.dataset.auto = '1';
+      }
+    }
+  };
+  amtEl.oninput = () => { delete amtEl.dataset.auto; };
+  sh.querySelectorAll('#f-sw button').forEach((b) => {
+    b.onclick = () => {
+      isSal = b.dataset.s === '1';
+      if (!isSal) {
+        if (noteEl.value === 'Stipendio') noteEl.value = '';
+        if (amtEl.dataset.auto) { amtEl.value = ''; delete amtEl.dataset.auto; }
+      }
+      sync(); applySal();
+    };
+  });
+  sh.querySelectorAll('.seg button[data-t]').forEach((b) => {
+    b.onclick = () => {
+      type = b.dataset.t;
+      if (type === 'income' && !edit) isSal = true;
+      if (type === 'expense') {
+        if (noteEl.value === 'Stipendio') noteEl.value = '';
+        if (amtEl.dataset.auto) { amtEl.value = ''; delete amtEl.dataset.auto; }
+      }
+      sync(); applySal();
+    };
+  });
+  sync(); applySal();
   sh.querySelector('#f-x').onclick = closeModal;
   if (edit) sh.querySelector('#f-del').onclick = () => guard(async () => {
     if (!confirm('Eliminare questo movimento?')) return;
@@ -136,6 +174,7 @@ function entryForm(entry) {
       categoryId: type === 'income' ? null : (sh.querySelector('#f-c').value || null),
       monthId: date.slice(0, 7)
     });
+    if (type === 'income') data.isSalary = isSal; else delete data.isSalary;
     if (edit) await S.updateEntry(data); else await S.addEntry(data);
     state.monthId = data.monthId;
     closeModal(); toast('Salvato'); render();
@@ -207,7 +246,7 @@ async function renderAnno() {
 /* ---------- IMPOSTAZIONI ---------- */
 async function renderImpostazioni() {
   const active = cats.filter((c) => !c.archived).sort((a, b) => (a.order || 0) - (b.order || 0));
-  let h = '<h1>Impostazioni</h1><h2>Categorie</h2><div class="card">';
+  let h = '<h1>Impostazioni</h1><h2>Stipendio</h2><div class="card"><label style="margin-top:0">Stipendio mensile (€)</label><input id="sal" inputmode="decimal" value="' + esc(String(salary).replace('.', ',')) + '"><button class="btn primary block" id="salsave">Salva stipendio</button><p class="note">Viene aggiunto come entrata ai mesi nuovi. I mesi esistenti non cambiano.</p></div><h2>Categorie</h2><div class="card">';
   if (!active.length) h += '<div class="empty">Nessuna categoria</div>';
   active.forEach((c) => {
     h += `<div class="row"><div class="main">${esc(c.name)}</div>
@@ -228,6 +267,13 @@ async function renderImpostazioni() {
       if (!confirm('Archiviare "' + c.name + '"?')) return;
       await S.archiveCategory(c.id); await loadCats(); render();
     });
+  });
+  $('#salsave').onclick = () => guard(async () => {
+    const v = parseNum($('#sal').value);
+    if (isNaN(v) || v < 0) { toast('Importo non valido'); return; }
+    await S.setSalary(v);
+    salary = v;
+    toast('Stipendio salvato');
   });
   $('#addcat').onclick = () => catForm(null);
   $('#export').onclick = () => guard(async () => { await S.shareBackup(); });
@@ -257,7 +303,7 @@ function catForm(c) {
 }
 
 /* ---------- core ---------- */
-async function loadCats() { cats = await S.getCategories(); }
+async function loadCats() { cats = await S.getCategories(); salary = S.getSalary ? (Number(await S.getSalary()) || 0) : 0; }
 async function render() {
   document.querySelectorAll('.tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.tab === state.tab));
   fab.hidden = state.tab !== 'mese';

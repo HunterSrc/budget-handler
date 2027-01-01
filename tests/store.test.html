@@ -88,7 +88,36 @@ async function throws(fn, name) { try { await fn(); ok(false, name); } catch (e)
   await throws(function () { return S.importBackup({ version: 2 }); }, 'import versione errata');
   await throws(function () { return S.importBackup(null); }, 'import null');
   await throws(function () { return S.importBackup({ version: 1, categories: [], months: [], entries: [{ id: 'x' }] }); }, 'import movimento errato');
+  await throws(function () { return S.importBackup({ version: 1, settings: { salary: -5 }, categories: [], months: [], entries: [] }); }, 'import stipendio negativo errato');
   eq((await S.listMonths()).length, 2, 'import invalido non tocca i dati');
+
+  // Stipendio
+  eq(await S.getSalary(), 0, 'salary default 0');
+  await throws(function () { return S.setSalary(-10); }, 'setSalary negativo rifiutato');
+  await throws(function () { return S.setSalary(''); }, 'setSalary vuoto rifiutato');
+  await S.setSalary(1850.555);
+  eq(await S.getSalary(), 1850.56, 'setSalary arrotondato a 2 decimali');
+  eq((await S.listEntries('2027-02')).length, 1, 'setSalary non modifica mesi esistenti');
+  await S.getMonth('2027-03');
+  var marEntries = await S.listEntries('2027-03');
+  eq(marEntries.length, 1, 'nuovo mese riceve entrata stipendio');
+  eq([marEntries[0].type, marEntries[0].amount, marEntries[0].categoryId, marEntries[0].note, marEntries[0].isSalary, marEntries[0].date],
+    ['income', 1850.56, null, 'Stipendio', true, '2027-03-01'], 'dettagli entrata stipendio');
+  await S.getMonth('2027-03');
+  eq((await S.listEntries('2027-03')).length, 1, 'getMonth su mese esistente non duplica stipendio');
+  await S.setSalary(2200);
+  eq((await S.listEntries('2027-03'))[0].amount, 1850.56, 'cambio salary non modifica mesi esistenti');
+  var bs2 = await S.exportBackup();
+  eq(bs2.settings, { salary: 2200 }, 'exportBackup include settings.salary');
+  await S.importBackup({ version: 1, categories: [], months: [], entries: [] });
+  eq(await S.getSalary(), 0, 'import vecchio backup senza settings resta valido e resetta salary');
+  await S.importBackup(JSON.parse(JSON.stringify(bs2)));
+  eq(await S.getSalary(), 2200, 'roundtrip export/import ripristina salary');
+  eq((await S.listEntries('2027-03'))[0].isSalary, true, 'roundtrip preserva isSalary');
+  await S.importBackup({ version: 1, settings: { salary: 1500 }, categories: [], months: [], entries: [] });
+  await S.getMonth('2027-05');
+  var mayEntries = await S.listEntries('2027-05');
+  eq([mayEntries.length, mayEntries[0].amount, mayEntries[0].isSalary], [1, 1500, true], 'primo mese creato con salary>0 riceve stipendio');
 
   await delDb(DB);
 })().catch(function (e) { ok(false, 'eccezione: ' + (e && e.stack || e)); }).then(function () {

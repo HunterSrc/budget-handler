@@ -1,4 +1,4 @@
-/* BudgetStore: IndexedDB + calcoli. Script classico, espone window.BudgetStore. */
+﻿/* BudgetStore: IndexedDB + calcoli. Script classico, espone window.BudgetStore. */
 (function () {
   'use strict';
   var DB_NAME = 'budget-family';
@@ -106,13 +106,40 @@
       if (m) return m;
       return listMonths().then(function (ids) {
         var prev = ids.filter(function (i) { return i < monthId; }).pop();
-        if (!prev) return putMonth({ id: monthId, openingBalance: 0, budgets: {} });
+        if (!prev) return createMonth({ id: monthId, openingBalance: 0, budgets: {} });
         return Promise.all([getMonthRaw(prev), computeMonth(prev)]).then(function (r) {
-          return putMonth({
+          return createMonth({
             id: monthId, openingBalance: r2(r[1].remaining),
             budgets: JSON.parse(JSON.stringify(r[0].budgets || {}))
           });
         });
+      });
+    });
+  }
+  function getSalary() {
+    return req(tx(['meta'], 'readonly').objectStore('meta').get('salary')).then(function (r) { return r ? r2(r.value) : 0; });
+  }
+  function setSalary(n) {
+    if (n === null || n === undefined || n === '' || typeof n === 'boolean' || !isFinite(Number(n)) || Number(n) < 0) {
+      return Promise.reject(new Error('Stipendio non valido'));
+    }
+    var t = tx(['meta'], 'readwrite');
+    t.objectStore('meta').put({ key: 'salary', value: r2(n) });
+    return done(t);
+  }
+  // Crea un mese nuovo (una sola volta) e vi aggiunge l'entrata Stipendio se impostato.
+  function createMonth(m) {
+    return getSalary().then(function (sal) {
+      var t = tx(['months', 'entries'], 'readwrite');
+      var ms = t.objectStore('months');
+      return req(ms.get(m.id)).then(function (existing) {
+        if (existing) return existing;
+        ms.put(m);
+        if (sal > 0) {
+          t.objectStore('entries').put({ id: uid(), monthId: m.id, date: m.id + '-01', type: 'income', amount: sal,
+            categoryId: null, note: 'Stipendio', isSalary: true });
+        }
+        return done(t).then(function () { return m; });
       });
     });
   }
@@ -137,10 +164,12 @@
     if (!(Number(e.amount) > 0)) throw new Error('Importo non valido');
   }
   function normEntry(e) {
-    return {
+    var en = {
       id: e.id || uid(), monthId: e.monthId, date: e.date, type: e.type,
       amount: r2(e.amount), categoryId: e.categoryId || null, note: e.note || ''
     };
+    if (e.isSalary) en.isSalary = true;
+    return en;
   }
   function addEntry(e) {
     validateEntry(e);
@@ -219,9 +248,9 @@
 
   /* ---- Backup ---- */
   function exportBackup() {
-    return Promise.all([getCategories(), getAll('months'), getAll('entries')]).then(function (r) {
+    return Promise.all([getCategories(), getAll('months'), getAll('entries'), getSalary()]).then(function (r) {
       return {
-        version: 1, exportedAt: new Date().toISOString(), categories: r[0],
+        version: 1, exportedAt: new Date().toISOString(), settings: { salary: r[3] }, categories: r[0],
         months: r[1].sort(function (a, b) { return a.id < b.id ? -1 : 1; }), entries: r[2]
       };
     });
@@ -269,6 +298,12 @@
         !/^\d{4}-\d{2}-\d{2}$/.test(e.date) || (e.type !== 'expense' && e.type !== 'income') ||
         typeof e.amount !== 'number' || !(e.amount > 0)) bad('movimento errato.');
     });
+    if (o.settings !== undefined) {
+      if (!o.settings || typeof o.settings !== 'object') bad('impostazioni errate.');
+      if (o.settings.salary !== undefined && (typeof o.settings.salary !== 'number' || !isFinite(o.settings.salary) || o.settings.salary < 0)) {
+        bad('stipendio errato.');
+      }
+    }
   }
   function importBackup(o) {
     return Promise.resolve().then(function () {
@@ -282,9 +317,13 @@
         t.objectStore('months').put({ id: m.id, openingBalance: r2(m.openingBalance), budgets: m.budgets });
       });
       o.entries.forEach(function (e) {
-        t.objectStore('entries').put({ id: e.id, monthId: e.monthId, date: e.date, type: e.type,
-          amount: r2(e.amount), categoryId: e.categoryId || null, note: e.note || '' });
+        var en = { id: e.id, monthId: e.monthId, date: e.date, type: e.type,
+          amount: r2(e.amount), categoryId: e.categoryId || null, note: e.note || '' };
+        if (e.isSalary) en.isSalary = true;
+        t.objectStore('entries').put(en);
       });
+      var sal = (o.settings && typeof o.settings.salary === 'number') ? r2(o.settings.salary) : 0;
+      t.objectStore('meta').put({ key: 'salary', value: sal });
       t.objectStore('meta').put({ key: 'seeded', value: true });
       return done(t);
     });
@@ -293,6 +332,7 @@
   window.BudgetStore = {
     init: init, getCategories: getCategories, saveCategory: saveCategory, archiveCategory: archiveCategory,
     listMonths: listMonths, getMonth: getMonth, setOpeningBalance: setOpeningBalance, setBudget: setBudget,
+    getSalary: getSalary, setSalary: setSalary,
     addEntry: addEntry, updateEntry: updateEntry, deleteEntry: deleteEntry, listEntries: listEntries,
     computeMonth: computeMonth, computeYear: computeYear,
     exportBackup: exportBackup, shareBackup: shareBackup, importBackup: importBackup,
@@ -300,3 +340,4 @@
     _setDbName: function (n) { if (db) { db.close(); db = null; } DB_NAME = n; }
   };
 })();
+

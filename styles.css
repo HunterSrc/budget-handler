@@ -1,9 +1,9 @@
 :root{
-  --bg:#f2f4f8;--card:#fff;--text:#0f172a;--muted:#64748b;--line:#e2e8f0;
-  --accent:#2563eb;--ok:#16a34a;--bad:#dc2626;--bar:#e2e8f0;--input:#f8fafc;
+  --bg:#f2f4f8;--card:#fff;--text:#0f172a;--muted:#475569;--line:#e2e8f0;
+  --accent:#2563eb;--ok:#15803d;--bad:#b91c1c;--bar:#e2e8f0;--input:#f8fafc;
 }
 @media (prefers-color-scheme:dark){
-  :root{--bg:#0b1020;--card:#161d31;--text:#e8edf7;--muted:#94a3b8;--line:#263049;
+  :root{--bg:#0b1020;--card:#161d31;--text:#f1f5f9;--muted:#94a3b8;--line:#263049;
   --accent:#60a5fa;--ok:#4ade80;--bad:#f87171;--bar:#263049;--input:#0f1526}
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -24,20 +24,24 @@ button{font:inherit;color:inherit}
 .btn.danger{color:var(--bad)}
 .btn.block{display:block;width:100%;margin-top:8px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.kpi small{display:block;color:var(--muted);font-size:.78rem}
-.kpi b{font-size:1.1rem;font-variant-numeric:tabular-nums}
+.kpi small{display:block;color:var(--muted);font-size:.72rem;font-weight:600;text-transform:uppercase;letter-spacing:.04em;margin-bottom:2px}
+.kpi b{font-size:1.32rem;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
 .kpi.tap{cursor:pointer}
 .pos{color:var(--ok)}.neg{color:var(--bad)}
-.rem{display:flex;justify-content:space-between;align-items:flex-end;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
-.rem .big{font-size:1.7rem;font-weight:800;font-variant-numeric:tabular-nums}
-.row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.rem{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.rem .big{font-size:2.25rem;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.rem .planned{font-size:1.2rem;font-weight:800;font-variant-numeric:tabular-nums}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid var(--line)}
 .row:last-child{border-bottom:0}
 .row .main{flex:1;min-width:0}
-.row .sub{color:var(--muted);font-size:.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.amt{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
-.cat{padding:10px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.row .title{font-weight:600}
+.row .sub{color:var(--muted);font-size:.78rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.amt{font-size:1.12rem;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
+.cat{padding:11px 0;border-bottom:1px solid var(--line);cursor:pointer}
 .cat:last-child{border-bottom:0}
-.cat .top{display:flex;justify-content:space-between;gap:8px}
+.cat .top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.cat .name{font-weight:600}
+.cat .budget{font-size:.8rem;font-weight:500;color:var(--muted)}
 .bar{height:8px;background:var(--bar);border-radius:4px;margin-top:6px;overflow:hidden}
 .bar i{display:block;height:100%;background:var(--accent);border-radius:4px}
 .bar.over i{background:var(--bad)}
@@ -65,8 +69,12 @@ input,select,textarea{width:100%;font:inherit;font-size:16px;color:var(--text);b
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(90px + env(safe-area-inset-bottom));background:#111c;color:#fff;padding:10px 16px;border-radius:20px;z-index:60;backdrop-filter:blur(6px)}
 svg{width:100%;height:auto;display:block}
 svg text{fill:var(--muted);font-size:10px}
-table{width:100%;border-collapse:collapse;font-size:.82rem;font-variant-numeric:tabular-nums}
-th,td{padding:7px 4px;text-align:right;border-bottom:1px solid var(--line)}
+table{width:100%;border-collapse:collapse;font-size:.9rem;font-variant-numeric:tabular-nums}
+th,td{padding:8px 4px;text-align:right;border-bottom:1px solid var(--line)}
+th{font-size:.72rem;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:600}
+td:not(:first-child){font-weight:700}
+tfoot th:not(:first-child){font-size:.92rem;font-weight:800;color:var(--text)}
+tfoot th.pos{color:var(--ok)}tfoot th.neg{color:var(--bad)}
 th:first-child,td:first-child{text-align:left}
 .tscroll{overflow-x:auto}
 .note{color:var(--muted);font-size:.85rem}
