@@ -1,5 +1,5 @@
 // Service worker cache-first. Incrementare CACHE_VERSION a ogni rilascio.
-const CACHE_VERSION = 'v6';
+const CACHE_VERSION = 'v7';
 const CACHE_NAME = 'budget-family-' + CACHE_VERSION;
 const ASSETS = [
   './',

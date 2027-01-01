@@ -133,6 +133,66 @@ async function throws(fn, name) { try { await fn(); ok(false, name); } catch (e)
   eq(S.getTheme(), 'auto', 'getTheme con valore corrotto in localStorage fallback auto');
   localStorage.removeItem('budget-family-theme');
 
+  // 1. recalculateFollowingMonths
+  await S.importBackup({ version: 1, categories: cats.slice(0, 2), months: [], entries: [] });
+  await S.setOpeningBalance('2027-01', 1000);
+  await S.getMonth('2027-02');
+  await S.getMonth('2027-03');
+  await S.addEntry({ monthId: '2027-01', date: '2027-01-15', type: 'expense', amount: 250, categoryId: cats[0].id, note: 'A' });
+  await S.addEntry({ monthId: '2027-02', date: '2027-02-10', type: 'expense', amount: 100, categoryId: cats[0].id, note: 'B' });
+  var rec = await S.recalculateFollowingMonths('2027-01');
+  eq(rec, ['2027-02', '2027-03'], 'recalculateFollowingMonths aggiorna mesi successivi');
+  eq((await S.getMonth('2027-02')).openingBalance, 750, '2027-02 openingBalance riallineato');
+  eq((await S.getMonth('2027-03')).openingBalance, 650, '2027-03 openingBalance riallineato in cascata');
+  eq(await S.recalculateFollowingMonths('2027-03'), [], 'recalculateFollowingMonths su ultimo mese ritorna []');
+
+  // 2. Coerenza data/mese + ordine stabile createdAt desc
+  await throws(function () { return S.addEntry({ monthId: '2027-01', date: '2027-02-01', type: 'expense', amount: 10 }); }, 'addEntry mese/data incoerenti rifiutato');
+  await throws(function () { return S.addEntry({ monthId: '2027-02', date: '2027-02-30', type: 'expense', amount: 10 }); }, 'addEntry data calendario invalida rifiutata');
+  var s1 = await S.addEntry({ date: '2027-02-05', type: 'expense', amount: 11, categoryId: null, note: 'prima', createdAt: 1000 });
+  var s2 = await S.addEntry({ date: '2027-02-05', type: 'expense', amount: 22, categoryId: null, note: 'seconda', createdAt: 2000 });
+  var febL = await S.listEntries('2027-02');
+  eq([febL[1].note, febL[2].note], ['seconda', 'prima'], 'listEntries stesso giorno ordinate per createdAt desc');
+  s1.date = '2027-03-05';
+  var moved = await S.updateEntry(s1);
+  eq(moved.monthId, '2027-03', 'updateEntry allinea monthId alla nuova data');
+  ok((await S.listEntries('2027-03')).some(function (x) { return x.id === s1.id; }), 'movimento spostato in 2027-03');
+
+  // 3. lastBackupAt & shareCsv
+  eq(await S.getLastBackupAt(), null, 'lastBackupAt default null');
+  var sbRes = await S.shareBackup();
+  ok(sbRes === 'downloaded' || sbRes === 'shared', 'shareBackup completato: ' + sbRes);
+  ok(!!(await S.getLastBackupAt()), 'lastBackupAt aggiornato dopo shareBackup');
+  var csvRes = await S.shareCsv();
+  ok(csvRes === 'downloaded' || csvRes === 'shared', 'shareCsv completato: ' + csvRes);
+
+  // 4. Validazione rigida importBackup + normalizzazione categoryId
+  await throws(function () {
+    return S.importBackup({ version: 1, categories: [{ id: 'c1', name: 'A' }, { id: 'c1', name: 'B' }], months: [], entries: [] });
+  }, 'import rifiuta id categoria duplicati');
+  await throws(function () {
+    return S.importBackup({ version: 1, categories: [], months: [{ id: '2027-01', openingBalance: NaN, budgets: {} }], entries: [] });
+  }, 'import rifiuta openingBalance NaN');
+  await throws(function () {
+    return S.importBackup({ version: 1, categories: [], months: [{ id: '2027-01', openingBalance: 0, budgets: { c1: -5 } }], entries: [] });
+  }, 'import rifiuta budget negativo');
+  await throws(function () {
+    return S.importBackup({ version: 1, categories: [], months: [], entries: [{ id: 'e1', monthId: '2027-01', date: '2027-01-01', type: 'expense', amount: Infinity }] });
+  }, 'import rifiuta amount Infinity');
+  await S.importBackup({
+    version: 1,
+    categories: [{ id: 'c1', name: 'A' }],
+    months: [{ id: '2027-01', openingBalance: 0, budgets: {} }],
+    entries: [{ id: 'e1', monthId: '2027-01', date: '2027-01-02', type: 'expense', amount: 15, categoryId: 'inesistente', note: '' }]
+  });
+  eq((await S.listEntries('2027-01'))[0].categoryId, null, 'importBackup normalizza categoryId inesistente a null');
+
+  // 5. getCategories include archiviate e ripristino
+  await S.archiveCategory('c1');
+  ok((await S.getCategories()).filter(function (c) { return c.id === 'c1'; })[0].archived === true, 'categoria archiviata visibile in getCategories');
+  await S.saveCategory({ id: 'c1', name: 'A', archived: false });
+  ok((await S.getCategories()).filter(function (c) { return c.id === 'c1'; })[0].archived === false, 'categoria ripristinata con saveCategory');
+
   await delDb(DB);
 })().catch(function (e) { ok(false, 'eccezione: ' + (e && e.stack || e)); }).then(function () {
   document.getElementById('sum').textContent = 'Totale: ' + pass + ' PASS, ' + fail + ' FAIL';

@@ -257,14 +257,19 @@ async function renderMese() {
         <input id="mov-search" type="search" placeholder="Cerca per nota o categoria…" value="${esc(state.search)}">
       </div>
     </div>
-    <div class="card" id="mov-list"></div>
-    <button class="btn block" id="newmonth">＋ Nuovo mese (${esc(monthLabel(nextId(months[months.length - 1] || id)))})</button>`;
+    <div class="card" id="mov-list"></div>`;
+  if (hasNext) h += '<button class="btn block subtle" id="realign">↻ Riallinea saldi successivi</button>';
+  h += `<button class="btn block" id="newmonth">＋ Nuovo mese (${esc(monthLabel(nextId(months[months.length - 1] || id)))})</button>`;
   view.innerHTML = h;
 
   renderMovList(entries);
 
   if ($('#ib-go')) $('#ib-go').onclick = () => triggerInstall();
   if ($('#ib-x')) $('#ib-x').onclick = () => { dismissInstall(); const b = $('#install-banner'); if (b) b.remove(); };
+  if ($('#realign')) $('#realign').onclick = () => guard(async () => {
+    await S.recalculateFollowingMonths(id);
+    toast('Saldi successivi riallineati');
+  });
 
   $('#prev').onclick = () => { if (i > 0) { state.monthId = months[i - 1]; render(); } };
   $('#next').onclick = () => { if (hasNext) { state.monthId = months[i + 1]; render(); } };
@@ -275,9 +280,6 @@ async function renderMese() {
       state.filter = b.dataset.flt;
       view.querySelectorAll('[data-flt]').forEach((x) => x.classList.toggle('on', x.dataset.flt === state.filter));
       renderMovList(entries);
-
-  if ($('#ib-go')) $('#ib-go').onclick = () => triggerInstall();
-  if ($('#ib-x')) $('#ib-x').onclick = () => { dismissInstall(); const b = $('#install-banner'); if (b) b.remove(); };
     };
   });
   $('#mov-search').oninput = (ev) => { state.search = ev.target.value; renderMovList(entries); };
@@ -406,10 +408,11 @@ function entryForm(entry) {
       categoryId: type === 'income' ? null : (sh.querySelector('#f-c').value || null),
       monthId: date.slice(0, 7)
     });
+    const moved = edit && data.monthId !== e.monthId;
     if (type === 'income') data.isSalary = isSal; else delete data.isSalary;
     if (edit) await S.updateEntry(data); else await S.addEntry(data);
     state.monthId = data.monthId;
-    closeModal(); toast('Salvato'); render();
+    closeModal(); toast(moved ? 'Movimento spostato in ' + monthLabel(data.monthId) : 'Salvato'); render();
   });
 }
 function defaultDate() {
@@ -492,6 +495,16 @@ async function renderAnno() {
 /* ---------- IMPOSTAZIONI ---------- */
 async function renderImpostazioni() {
   const active = cats.filter((c) => !c.archived).sort((a, b) => (a.order || 0) - (b.order || 0));
+  const archived = cats.filter((c) => c.archived).sort((a, b) => (a.order || 0) - (b.order || 0));
+  const lastBackup = S.getLastBackupAt ? await S.getLastBackupAt() : null;
+  let backupText = 'Ultimo backup: Mai eseguito', backupWarn = true;
+  if (lastBackup) {
+    const dt = new Date(lastBackup);
+    const days = Math.max(0, Math.floor((Date.now() - dt.getTime()) / 86400000));
+    const dStr = dt.toLocaleDateString('it-IT');
+    backupWarn = days > 14;
+    backupText = days === 0 ? `Ultimo backup: oggi (${dStr})` : `Ultimo backup: ${dStr} (${days} giorn${days === 1 ? 'o' : 'i'} fa)${backupWarn ? ' — consigliato nuovo backup' : ''}`;
+  }
   const curTheme = S.getTheme ? S.getTheme() : 'auto';
   let h = `<h1>Impostazioni</h1>
     <h2>Aspetto</h2><div class="card"><label style="margin-top:0">Tema</label>
@@ -515,6 +528,14 @@ async function renderImpostazioni() {
   });
   h += `</div><button class="btn block" id="addcat">＋ Nuova categoria</button>
     <p class="note">Archiviare una categoria la nasconde dai nuovi movimenti; lo storico resta.</p>`;
+  if (archived.length) {
+    h += '<h2>Categorie archiviate</h2><div class="card">';
+    archived.forEach((c) => {
+      h += `<div class="row"><div class="main"><div class="title" style="color:var(--muted)">${esc(c.name)}</div></div>
+        <button class="paid-btn" type="button" data-unarc="${esc(c.id)}">Ripristina</button></div>`;
+    });
+    h += '</div>';
+  }
   if (!isStandalone()) {
     h += `<h2>Installa App</h2><div class="card" id="install-card">${
       deferredPrompt
@@ -524,13 +545,25 @@ async function renderImpostazioni() {
           : '<p class="note" style="margin:0">Per installare l’app, apri il menu del browser e scegli «Installa app» o «Aggiungi a schermata Home».</p>'
     }</div>`;
   }
-  h += `<h2>Backup</h2><div class="card"><p class="note" style="margin-top:0">I dati sono solo su questo dispositivo. Esporta un backup ogni tanto e salvalo su Drive, File o iCloud dal menu Condividi.</p>
+  h += `<h2>Backup</h2><div class="card"><div class="backup-status ${backupWarn ? 'warn' : ''}" id="backup-status">${esc(backupText)}</div>
+    <p class="note" style="margin-top:0">I dati sono solo su questo dispositivo. Esporta un backup ogni tanto e salvalo su Drive, File o iCloud dal menu Condividi.</p>
     <button class="btn primary block" id="export">Esporta backup</button>
+    <button class="btn block" id="export-csv">Esporta CSV</button>
     <button class="btn block" id="import">Importa backup da file</button>
     <input type="file" id="file" accept="application/json,.json" hidden></div>`;
   view.innerHTML = h;
 
   if ($('#inst-btn')) $('#inst-btn').onclick = () => triggerInstall();
+  view.querySelectorAll('[data-unarc]').forEach((b) => {
+    b.onclick = () => guard(async () => {
+      const c = cats.find((x) => x.id === b.dataset.unarc);
+      if (!c) return;
+      await S.saveCategory({ id: c.id, name: c.name, archived: false });
+      await loadCats();
+      toast('Categoria ripristinata');
+      render();
+    });
+  });
 
   view.querySelectorAll('#themeseg button').forEach((b) => {
     b.onclick = () => {
@@ -553,7 +586,8 @@ async function renderImpostazioni() {
     await S.setSalary(v); salary = v; toast('Stipendio salvato');
   });
   $('#addcat').onclick = () => catForm(null);
-  $('#export').onclick = () => guard(async () => { await S.shareBackup(); });
+  $('#export').onclick = () => guard(async () => { await S.shareBackup(); render(); });
+  $('#export-csv').onclick = () => guard(async () => { await S.shareCsv(); });
   const file = $('#file');
   $('#import').onclick = () => file.click();
   file.onchange = () => guard(async () => {

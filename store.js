@@ -32,6 +32,9 @@
 
   function init() {
     if (db) return Promise.resolve();
+    if (navigator.storage && navigator.storage.persist) {
+      navigator.storage.persist().catch(function () {});
+    }
     return new Promise(function (res, rej) {
       var o = indexedDB.open(DB_NAME, 1);
       o.onupgradeneeded = function () {
@@ -147,6 +150,28 @@
   function setOpeningBalance(monthId, n) {
     return getMonth(monthId).then(function (m) { m.openingBalance = r2(n); return putMonth(m); });
   }
+  function recalculateFollowingMonths(fromMonthId) {
+    checkMonthId(fromMonthId);
+    return listMonths().then(function (ids) {
+      var targets = ids.filter(function (i) { return i > fromMonthId; });
+      if (!targets.length) return [];
+      var updated = [];
+      var chain = Promise.resolve();
+      targets.forEach(function (id) {
+        chain = chain.then(function () {
+          var idx = ids.indexOf(id);
+          var prevId = idx > 0 ? ids[idx - 1] : null;
+          if (!prevId) return;
+          return computeMonth(prevId).then(function (prevComp) {
+            return setOpeningBalance(id, prevComp.remaining).then(function () {
+              updated.push(id);
+            });
+          });
+        });
+      });
+      return chain.then(function () { return updated; });
+    });
+  }
   function setBudget(monthId, catId, n) {
     return getMonth(monthId).then(function (m) {
       m.budgets = m.budgets || {};
@@ -156,23 +181,32 @@
   }
 
   /* ---- Movimenti ---- */
+  function isValidDateStr(s) {
+    if (typeof s !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(s)) return false;
+    var p = s.split('-').map(Number);
+    var dt = new Date(p[0], p[1] - 1, p[2]);
+    return dt.getFullYear() === p[0] && dt.getMonth() === p[1] - 1 && dt.getDate() === p[2];
+  }
   function validateEntry(e) {
     if (!e) throw new Error('Movimento mancante');
-    checkMonthId(e.monthId);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(e.date || '')) throw new Error('Data non valida');
+    if (!isValidDateStr(e.date)) throw new Error('Data non valida');
     if (e.type !== 'expense' && e.type !== 'income') throw new Error('Tipo non valido');
-    if (!(Number(e.amount) > 0)) throw new Error('Importo non valido');
+    if (!Number.isFinite(Number(e.amount)) || !(Number(e.amount) > 0)) throw new Error('Importo non valido');
   }
   function normEntry(e) {
     var en = {
-      id: e.id || uid(), monthId: e.monthId, date: e.date, type: e.type,
-      amount: r2(e.amount), categoryId: e.categoryId || null, note: e.note || ''
+      id: e.id || uid(), monthId: e.date.slice(0, 7), date: e.date, type: e.type,
+      amount: r2(e.amount), categoryId: e.categoryId || null, note: e.note || '',
+      createdAt: (typeof e.createdAt === 'number' && Number.isFinite(e.createdAt)) ? e.createdAt : Date.now()
     };
     if (e.isSalary) en.isSalary = true;
     return en;
   }
   function addEntry(e) {
     validateEntry(e);
+    if (e.monthId !== undefined && e.monthId !== null && e.monthId !== '' && e.monthId !== e.date.slice(0, 7)) {
+      return Promise.reject(new Error('La data non appartiene al mese selezionato'));
+    }
     var en = normEntry(Object.assign({}, e, { id: undefined }));
     return getMonth(en.monthId).then(function () {
       var t = tx(['entries'], 'readwrite');
@@ -198,7 +232,7 @@
   function listEntries(monthId) {
     return req(tx(['entries'], 'readonly').objectStore('entries').index('monthId').getAll(monthId)).then(function (l) {
       return l.sort(function (a, b) {
-        return a.date < b.date ? 1 : a.date > b.date ? -1 : 0;
+        return a.date < b.date ? 1 : a.date > b.date ? -1 : (b.createdAt || 0) - (a.createdAt || 0);
       });
     });
   }
@@ -259,18 +293,64 @@
     var d = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; };
     return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
   }
+  function getLastBackupAt() {
+    return req(tx(['meta'], 'readonly').objectStore('meta').get('lastBackupAt')).then(function (r) {
+      return (r && r.value) ? r.value : null;
+    });
+  }
+  function setLastBackupAt(iso) {
+    var t = tx(['meta'], 'readwrite');
+    t.objectStore('meta').put({ key: 'lastBackupAt', value: iso });
+    return done(t);
+  }
+  function shareOrDownload(blob, name) {
+    var file = new File([blob], name, { type: blob.type });
+    if (navigator.canShare && navigator.share && navigator.canShare({ files: [file] })) {
+      return navigator.share({ files: [file], title: name }).then(function () { return 'shared'; }, function (err) {
+        if (err && err.name === 'AbortError') return 'cancelled';
+        return download(blob, name);
+      });
+    }
+    return download(blob, name);
+  }
   function shareBackup() {
     return exportBackup().then(function (obj) {
       var name = 'budget-backup-' + todayStr() + '.json';
       var blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
-      var file = new File([blob], name, { type: 'application/json' });
-      if (navigator.canShare && navigator.share && navigator.canShare({ files: [file] })) {
-        return navigator.share({ files: [file], title: name }).then(function () { return 'shared'; }, function (err) {
-          if (err && err.name === 'AbortError') return 'cancelled';
-          return download(blob, name);
-        });
-      }
-      return download(blob, name);
+      return shareOrDownload(blob, name).then(function (res) {
+        if (res === 'shared' || res === 'downloaded') {
+          return setLastBackupAt(new Date().toISOString()).then(function () { return res; });
+        }
+        return res;
+      });
+    });
+  }
+  function csvCell(v) {
+    var s = String(v == null ? '' : v);
+    if (/[;"\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+    return s;
+  }
+  function shareCsv() {
+    return Promise.all([getCategories(), getAll('entries')]).then(function (r) {
+      var catMap = {};
+      r[0].forEach(function (c) { catMap[c.id] = c.name; });
+      var rows = r[1].slice().sort(function (a, b) {
+        return a.date < b.date ? 1 : a.date > b.date ? -1 : (b.createdAt || 0) - (a.createdAt || 0);
+      });
+      var lines = ['Data;Tipo;Categoria;Importo;Nota;Mese'];
+      rows.forEach(function (e) {
+        lines.push([
+          csvCell(e.date),
+          csvCell(e.type === 'income' ? 'Entrata' : 'Spesa'),
+          csvCell(e.categoryId ? (catMap[e.categoryId] || '') : ''),
+          csvCell(r2(e.amount).toFixed(2).replace('.', ',')),
+          csvCell(e.note || ''),
+          csvCell(e.monthId)
+        ].join(';'));
+      });
+      var name = 'budget-movimenti-' + todayStr() + '.csv';
+      var blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+      return shareOrDownload(blob, name);
     });
   }
   function download(blob, name) {
@@ -286,21 +366,34 @@
     if (!o || typeof o !== 'object') bad('file non riconosciuto.');
     if (o.version !== 1) bad('versione non supportata.');
     if (!Array.isArray(o.categories) || !Array.isArray(o.months) || !Array.isArray(o.entries)) bad('dati mancanti.');
+    var catIds = {}, monthIds = {}, entryIds = {};
     o.categories.forEach(function (c) {
       if (!c || typeof c.id !== 'string' || typeof c.name !== 'string') bad('categoria errata.');
+      if (catIds[c.id]) bad('categoria duplicata.');
+      catIds[c.id] = true;
     });
     o.months.forEach(function (m) {
       if (!m || !/^\d{4}-(0[1-9]|1[0-2])$/.test(m.id) || typeof m.openingBalance !== 'number' ||
-        !m.budgets || typeof m.budgets !== 'object') bad('mese errato.');
+        !Number.isFinite(m.openingBalance) || !m.budgets || typeof m.budgets !== 'object' || Array.isArray(m.budgets)) {
+        bad('mese errato.');
+      }
+      if (monthIds[m.id]) bad('mese duplicato.');
+      monthIds[m.id] = true;
+      Object.keys(m.budgets).forEach(function (k) {
+        var v = m.budgets[k];
+        if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) bad('budget errato.');
+      });
     });
     o.entries.forEach(function (e) {
       if (!e || typeof e.id !== 'string' || !/^\d{4}-\d{2}$/.test(e.monthId) ||
-        !/^\d{4}-\d{2}-\d{2}$/.test(e.date) || (e.type !== 'expense' && e.type !== 'income') ||
-        typeof e.amount !== 'number' || !(e.amount > 0)) bad('movimento errato.');
+        !isValidDateStr(e.date) || (e.type !== 'expense' && e.type !== 'income') ||
+        typeof e.amount !== 'number' || !Number.isFinite(e.amount) || !(e.amount > 0)) bad('movimento errato.');
+      if (entryIds[e.id]) bad('movimento duplicato.');
+      entryIds[e.id] = true;
     });
     if (o.settings !== undefined) {
       if (!o.settings || typeof o.settings !== 'object') bad('impostazioni errate.');
-      if (o.settings.salary !== undefined && (typeof o.settings.salary !== 'number' || !isFinite(o.settings.salary) || o.settings.salary < 0)) {
+      if (o.settings.salary !== undefined && (typeof o.settings.salary !== 'number' || !Number.isFinite(o.settings.salary) || o.settings.salary < 0)) {
         bad('stipendio errato.');
       }
     }
@@ -308,6 +401,8 @@
   function importBackup(o) {
     return Promise.resolve().then(function () {
       validateBackup(o);
+      var validCats = {};
+      o.categories.forEach(function (c) { validCats[c.id] = true; });
       var t = tx(['categories', 'months', 'entries', 'meta'], 'readwrite');
       ['categories', 'months', 'entries'].forEach(function (s) { t.objectStore(s).clear(); });
       o.categories.forEach(function (c, i) {
@@ -318,7 +413,8 @@
       });
       o.entries.forEach(function (e) {
         var en = { id: e.id, monthId: e.monthId, date: e.date, type: e.type,
-          amount: r2(e.amount), categoryId: e.categoryId || null, note: e.note || '' };
+          amount: r2(e.amount), categoryId: (e.categoryId && validCats[e.categoryId]) ? e.categoryId : null, note: e.note || '' };
+        if (typeof e.createdAt === 'number' && Number.isFinite(e.createdAt)) en.createdAt = e.createdAt;
         if (e.isSalary) en.isSalary = true;
         t.objectStore('entries').put(en);
       });
@@ -346,11 +442,13 @@
   window.BudgetStore = {
     init: init, getCategories: getCategories, saveCategory: saveCategory, archiveCategory: archiveCategory,
     listMonths: listMonths, getMonth: getMonth, setOpeningBalance: setOpeningBalance, setBudget: setBudget,
+    recalculateFollowingMonths: recalculateFollowingMonths,
     getSalary: getSalary, setSalary: setSalary,
     getTheme: getTheme, setTheme: setTheme,
+    getLastBackupAt: getLastBackupAt,
     addEntry: addEntry, updateEntry: updateEntry, deleteEntry: deleteEntry, listEntries: listEntries,
     computeMonth: computeMonth, computeYear: computeYear,
-    exportBackup: exportBackup, shareBackup: shareBackup, importBackup: importBackup,
+    exportBackup: exportBackup, shareBackup: shareBackup, shareCsv: shareCsv, importBackup: importBackup,
     /* solo per i test: usare un DB separato */
     _setDbName: function (n) { if (db) { db.close(); db = null; } DB_NAME = n; }
   };
