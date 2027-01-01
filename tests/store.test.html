@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="it"><head><meta charset="utf-8"><title>Test store.js</title>
+<style>body{font:14px monospace;padding:12px}.PASS{color:green}.FAIL{color:red;font-weight:bold}</style></head>
+<body><h3>Test BudgetStore</h3><div id="out"></div><h3 id="sum"></h3>
+<script src="../store.js"></script>
+<script>
+var S = window.BudgetStore, out = document.getElementById('out'), pass = 0, fail = 0;
+function ok(c, name) {
+  var d = document.createElement('div');
+  d.className = c ? 'PASS' : 'FAIL'; d.textContent = (c ? 'PASS ' : 'FAIL ') + name; out.appendChild(d);
+  c ? pass++ : fail++;
+}
+function eq(a, b, name) { ok(JSON.stringify(a) === JSON.stringify(b), name + (JSON.stringify(a) === JSON.stringify(b) ? '' : ' (got ' + JSON.stringify(a) + ', atteso ' + JSON.stringify(b) + ')')); }
+function delDb(n) { return new Promise(function (r) { var q = indexedDB.deleteDatabase(n); q.onsuccess = q.onerror = q.onblocked = function () { r(); }; }); }
+async function throws(fn, name) { try { await fn(); ok(false, name); } catch (e) { ok(/[a-z]/i.test(e.message), name + ': ' + e.message); } }
+
+(async function () {
+  var DB = 'budget-family-test';
+  S._setDbName(DB); await delDb(DB);
+  await S.init();
+  var cats = await S.getCategories();
+  eq(cats.length, 11, 'seed 11 categorie');
+  eq(cats[0].name, 'Mutuo', 'prima categoria Mutuo');
+  await S.init(); eq((await S.getCategories()).length, 11, 'init ripetuto non duplica');
+  var mutuo = cats[0], spesa = cats.filter(function (c) { return c.name === 'Spesa'; })[0];
+
+  var nc = await S.saveCategory({ name: 'Test' });
+  ok(!!nc.id && nc.order === 11, 'saveCategory nuova');
+  await S.archiveCategory(nc.id);
+  ok((await S.getCategories()).filter(function (c) { return c.id === nc.id; })[0].archived, 'archiveCategory');
+
+  // Mese 1
+  var m = await S.getMonth('2027-01');
+  eq([m.openingBalance, m.budgets], [0, {}], 'primo mese vuoto');
+  await S.setOpeningBalance('2027-01', 100.105);
+  await S.setBudget('2027-01', mutuo.id, 500);
+  await S.setBudget('2027-01', spesa.id, 300);
+  await S.addEntry({ monthId: '2027-01', date: '2027-01-05', type: 'income', amount: 2000, categoryId: null, note: 'Stipendio' });
+  var e1 = await S.addEntry({ monthId: '2027-01', date: '2027-01-10', type: 'expense', amount: 500, categoryId: mutuo.id, note: '' });
+  await S.addEntry({ monthId: '2027-01', date: '2027-01-20', type: 'expense', amount: 350.333, categoryId: spesa.id, note: '' });
+  ok(!!e1.id, 'addEntry restituisce id');
+  var c = await S.computeMonth('2027-01');
+  eq(c.openingBalance, 100.11, 'arrotondamento saldo');
+  eq([c.income, c.spent], [2000, 850.33], 'entrate e speso');
+  eq(c.remaining, 1249.78, 'rimanenza');
+  eq([c.plannedSpent, c.plannedRemaining], [800, 1300.11], 'previsto');
+  var bs = c.byCategory.filter(function (x) { return x.categoryId === spesa.id; })[0];
+  eq([bs.budget, bs.spent, bs.over], [300, 350.33, true], 'spesa sforata');
+  var bm = c.byCategory.filter(function (x) { return x.categoryId === mutuo.id; })[0];
+  eq(bm.over, false, 'mutuo non sforato');
+  eq((await S.listEntries('2027-01')).map(function (e) { return e.date; }), ['2027-01-20', '2027-01-10', '2027-01-05'], 'entries ordinate per data desc');
+
+  // update/delete
+  e1.amount = 400; await S.updateEntry(e1);
+  eq((await S.computeMonth('2027-01')).spent, 750.33, 'updateEntry');
+  await S.deleteEntry(e1.id);
+  eq((await S.listEntries('2027-01')).length, 2, 'deleteEntry');
+  await S.addEntry({ monthId: '2027-01', date: '2027-01-10', type: 'expense', amount: 500, categoryId: mutuo.id, note: '' });
+  await throws(function () { return S.addEntry({ monthId: '2027-01', date: '2027-01-10', type: 'expense', amount: 0 }); }, 'importo 0 rifiutato');
+
+  // Mese 2: riporto e copia budget
+  var m2 = await S.getMonth('2027-02');
+  eq(m2.openingBalance, 1249.78, 'riporto rimanenza al mese dopo');
+  eq(m2.budgets[mutuo.id], 500, 'budget copiato');
+  eq(m2.budgets[spesa.id], 300, 'budget copiato 2');
+  await S.setBudget('2027-02', mutuo.id, 999);
+  eq((await S.getMonth('2027-01')).budgets[mutuo.id], 500, 'copia indipendente');
+  await S.setOpeningBalance('2027-02', 10);
+  eq((await S.getMonth('2027-02')).openingBalance, 10, 'saldo modificabile');
+  eq(await S.listMonths(), ['2027-01', '2027-02'], 'listMonths');
+
+  // Anno
+  await S.addEntry({ monthId: '2027-02', date: '2027-02-03', type: 'expense', amount: 20, categoryId: spesa.id, note: '' });
+  var y = await S.computeYear(2027);
+  eq(y.length, 2, 'computeYear 2 mesi');
+  eq([y[1].monthId, y[1].remaining, y[1].spent, y[1].income], ['2027-02', -10, 20, 0], 'computeYear feb');
+  eq(y[0].byCategory[spesa.id], 350.33, 'computeYear byCategory');
+  eq((await S.computeYear(2030)).length, 0, 'anno senza mesi');
+
+  // Backup roundtrip
+  var b = await S.exportBackup();
+  eq([b.version, b.categories.length, b.months.length, b.entries.length], [1, 12, 2, 4], 'exportBackup struttura');
+  var before = JSON.stringify([await S.computeMonth('2027-01'), await S.computeMonth('2027-02')]);
+  await S.importBackup({ version: 1, categories: [], months: [], entries: [] });
+  eq((await S.listMonths()).length, 0, 'import sostituisce i dati');
+  await S.importBackup(JSON.parse(JSON.stringify(b)));
+  eq(JSON.stringify([await S.computeMonth('2027-01'), await S.computeMonth('2027-02')]), before, 'roundtrip export/import');
+  await throws(function () { return S.importBackup({ version: 2 }); }, 'import versione errata');
+  await throws(function () { return S.importBackup(null); }, 'import null');
+  await throws(function () { return S.importBackup({ version: 1, categories: [], months: [], entries: [{ id: 'x' }] }); }, 'import movimento errato');
+  eq((await S.listMonths()).length, 2, 'import invalido non tocca i dati');
+
+  await delDb(DB);
+})().catch(function (e) { ok(false, 'eccezione: ' + (e && e.stack || e)); }).then(function () {
+  document.getElementById('sum').textContent = 'Totale: ' + pass + ' PASS, ' + fail + ' FAIL';
+});
+</script></body></html>
