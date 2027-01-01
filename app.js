@@ -6,6 +6,35 @@ const view = $('#view'), modal = $('#modal'), fab = $('#fab');
 const state = { tab: 'mese', monthId: null, year: null, filter: 'all', search: '' };
 let cats = [];
 let salary = 0;
+let deferredPrompt = null;
+let ready = false;
+
+const INSTALL_KEY = 'budget-family-install-dismissed';
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+const isInstallDismissed = () => { try { return localStorage.getItem(INSTALL_KEY) === '1'; } catch (e) { return false; } };
+const dismissInstall = () => { try { localStorage.setItem(INSTALL_KEY, '1'); } catch (e) {} };
+async function triggerInstall() {
+  if (!deferredPrompt) return;
+  const p = deferredPrompt;
+  deferredPrompt = null;
+  p.prompt();
+  try {
+    const res = await p.userChoice;
+    if (res && res.outcome === 'accepted') toast('Installazione avviata');
+  } catch (e) {}
+  render();
+}
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredPrompt = e;
+  if (ready && (state.tab === 'mese' || state.tab === 'impostazioni')) render();
+});
+window.addEventListener('appinstalled', () => {
+  deferredPrompt = null;
+  toast('App installata');
+  if (ready) render();
+});
 
 const eur = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' });
 const fmt = (n) => eur.format(Number(n) || 0);
@@ -178,6 +207,15 @@ async function renderMese() {
     <div class="title">${esc(monthLabel(id))}</div>
     <button class="icon-btn" id="next" aria-label="Mese successivo" ${!hasNext ? 'disabled' : ''}>›</button></div>`;
 
+  const showBanner = !isStandalone() && !isInstallDismissed() && (deferredPrompt || isIOS());
+  if (showBanner) {
+    h += `<div class="install-banner" id="install-banner"><div class="ib-text">${
+      deferredPrompt
+        ? '<strong>Installa Budget Family</strong><span>Accesso rapido e offline dalla Home</span>'
+        : '<strong>Installa su iPhone</strong><span>Tocca Condividi ↑ poi Aggiungi a Home</span>'
+    }</div>${deferredPrompt ? '<button class="ib-btn" type="button" id="ib-go">Installa App</button>' : ''}<button class="ib-close" type="button" id="ib-x" aria-label="Chiudi">×</button></div>`;
+  }
+
   h += `<div class="hero"><div class="hero-top">
     <div><div class="hero-lbl">Rimanenza reale</div><div class="hero-big ${m.remaining < 0 ? 'neg' : ''}">${fmt(m.remaining)}</div></div>
     <div style="text-align:right"><div class="hero-lbl">Prevista</div><div class="hero-planned ${m.plannedRemaining < 0 ? 'neg' : ''}">${fmt(m.plannedRemaining)}</div></div></div>
@@ -225,6 +263,9 @@ async function renderMese() {
 
   renderMovList(entries);
 
+  if ($('#ib-go')) $('#ib-go').onclick = () => triggerInstall();
+  if ($('#ib-x')) $('#ib-x').onclick = () => { dismissInstall(); const b = $('#install-banner'); if (b) b.remove(); };
+
   $('#prev').onclick = () => { if (i > 0) { state.monthId = months[i - 1]; render(); } };
   $('#next').onclick = () => { if (hasNext) { state.monthId = months[i + 1]; render(); } };
   $('#opening').onclick = () => editNumber('Saldo iniziale', m.openingBalance, (v) => S.setOpeningBalance(id, v));
@@ -234,6 +275,9 @@ async function renderMese() {
       state.filter = b.dataset.flt;
       view.querySelectorAll('[data-flt]').forEach((x) => x.classList.toggle('on', x.dataset.flt === state.filter));
       renderMovList(entries);
+
+  if ($('#ib-go')) $('#ib-go').onclick = () => triggerInstall();
+  if ($('#ib-x')) $('#ib-x').onclick = () => { dismissInstall(); const b = $('#install-banner'); if (b) b.remove(); };
     };
   });
   $('#mov-search').oninput = (ev) => { state.search = ev.target.value; renderMovList(entries); };
@@ -470,12 +514,23 @@ async function renderImpostazioni() {
       <button class="icon-btn danger" data-arc="${esc(c.id)}" aria-label="Archivia" style="color:var(--bad)">${TRASH_SVG}</button></div>`;
   });
   h += `</div><button class="btn block" id="addcat">＋ Nuova categoria</button>
-    <p class="note">Archiviare una categoria la nasconde dai nuovi movimenti; lo storico resta.</p>
-    <h2>Backup</h2><div class="card"><p class="note" style="margin-top:0">I dati sono solo su questo dispositivo. Esporta un backup ogni tanto e salvalo su Drive, File o iCloud dal menu Condividi.</p>
+    <p class="note">Archiviare una categoria la nasconde dai nuovi movimenti; lo storico resta.</p>`;
+  if (!isStandalone()) {
+    h += `<h2>Installa App</h2><div class="card" id="install-card">${
+      deferredPrompt
+        ? '<p class="note" style="margin-top:0">Installa Budget Family sulla schermata Home per usarla a schermo intero e offline.</p><button class="btn primary block" id="inst-btn">Installa App</button>'
+        : isIOS()
+          ? '<p class="note" style="margin:0">Installa su iPhone: tocca Condividi ↑ in Safari poi Aggiungi a Home.</p>'
+          : '<p class="note" style="margin:0">Per installare l’app, apri il menu del browser e scegli «Installa app» o «Aggiungi a schermata Home».</p>'
+    }</div>`;
+  }
+  h += `<h2>Backup</h2><div class="card"><p class="note" style="margin-top:0">I dati sono solo su questo dispositivo. Esporta un backup ogni tanto e salvalo su Drive, File o iCloud dal menu Condividi.</p>
     <button class="btn primary block" id="export">Esporta backup</button>
     <button class="btn block" id="import">Importa backup da file</button>
     <input type="file" id="file" accept="application/json,.json" hidden></div>`;
   view.innerHTML = h;
+
+  if ($('#inst-btn')) $('#inst-btn').onclick = () => triggerInstall();
 
   view.querySelectorAll('#themeseg button').forEach((b) => {
     b.onclick = () => {
@@ -542,6 +597,7 @@ fab.onclick = () => entryForm(null);
 (async function start() {
   if (S.getTheme) applyTheme(S.getTheme());
   try { await S.init(); await loadCats(); } catch (e) { view.innerHTML = '<div class="card empty">Impossibile aprire il database: ' + esc(e.message || e) + '</div>'; return; }
+  ready = true;
   render();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('SW', e));
 })();
