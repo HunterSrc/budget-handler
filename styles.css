@@ -39,9 +39,12 @@ button{font:inherit;color:inherit}
 .amt{font-size:1.12rem;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
 .cat{padding:11px 0;border-bottom:1px solid var(--line);cursor:pointer}
 .cat:last-child{border-bottom:0}
-.cat .top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
-.cat .name{font-weight:600}
+.cat .top{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.cat .name{font-weight:600;min-width:0}
+.cat-r{display:flex;align-items:center;gap:8px;margin-left:auto}
 .cat .budget{font-size:.8rem;font-weight:500;color:var(--muted)}
+.paid-btn{border:1.5px solid var(--accent);background:transparent;color:var(--accent);border-radius:8px;padding:4px 9px;font-size:.76rem;font-weight:700;min-height:30px;cursor:pointer;white-space:nowrap}
+.paid-btn.done{border-color:var(--ok);color:var(--ok);opacity:.8;cursor:default}
 .bar{height:8px;background:var(--bar);border-radius:4px;margin-top:6px;overflow:hidden}
 .bar i{display:block;height:100%;background:var(--accent);border-radius:4px}
 .bar.over i{background:var(--bad)}
@@ -66,7 +69,8 @@ input,select,textarea{width:100%;font:inherit;font-size:16px;color:var(--text);b
 .actions{display:flex;gap:8px;margin-top:16px}
 .actions .btn{flex:1;background:var(--input)}
 .actions .btn.primary{background:var(--accent)}
-.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(90px + env(safe-area-inset-bottom));background:#111c;color:#fff;padding:10px 16px;border-radius:20px;z-index:60;backdrop-filter:blur(6px)}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(90px + env(safe-area-inset-bottom));background:#111c;color:#fff;padding:10px 16px;border-radius:20px;z-index:60;backdrop-filter:blur(6px);display:flex;align-items:center;gap:12px;white-space:nowrap;max-width:calc(100vw - 24px)}
+.toast-act{border:0;background:none;color:#60a5fa;font-weight:700;padding:2px 4px;cursor:pointer;min-height:28px}
 svg{width:100%;height:auto;display:block}
 svg text{fill:var(--muted);font-size:10px}
 table{width:100%;border-collapse:collapse;font-size:.9rem;font-variant-numeric:tabular-nums}

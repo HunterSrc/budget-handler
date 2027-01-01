@@ -19,9 +19,23 @@ const nextId = (id) => { let [y, m] = id.split('-').map(Number); m++; if (m > 12
 const catName = (id) => { if (id == null) return 'Senza categoria'; const c = cats.find((x) => x.id === id); return c ? c.name : 'Categoria'; };
 const fmtDate = (d) => { const p = String(d).split('-'); return p.length === 3 ? p[2] + '/' + p[1] : d; };
 
-function toast(msg) {
-  const t = $('#toast'); t.textContent = msg; t.hidden = false;
-  clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 2500);
+function toast(msg, action) {
+  const t = $('#toast');
+  t.innerHTML = '';
+  const span = document.createElement('span');
+  span.textContent = msg;
+  t.appendChild(span);
+  if (action) {
+    const btn = document.createElement('button');
+    btn.className = 'toast-act';
+    btn.type = 'button';
+    btn.textContent = action.label;
+    btn.onclick = () => { t.hidden = true; clearTimeout(toast.t); action.onClick(); };
+    t.appendChild(btn);
+  }
+  t.hidden = false;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => { t.hidden = true; }, action ? 5000 : 2500);
 }
 function openModal(html) { modal.innerHTML = '<div class="sheet">' + html + '</div>'; modal.hidden = false; return modal.firstChild; }
 function closeModal() { modal.hidden = true; modal.innerHTML = ''; }
@@ -58,8 +72,13 @@ async function renderMese() {
   if (!m.byCategory.length) h += '<div class="empty">Nessuna categoria</div>';
   m.byCategory.forEach((c) => {
     const pct = c.budget > 0 ? Math.min(100, (c.spent / c.budget) * 100) : (c.spent > 0 ? 100 : 0);
+    const paidBtn = c.budget > 0
+      ? (c.spent >= c.budget
+        ? '<button class="paid-btn done" type="button" disabled>✓ Pagato</button>'
+        : `<button class="paid-btn" type="button" data-paid="${esc(c.categoryId)}">Pagato</button>`)
+      : '';
     h += `<div class="cat" data-cat="${esc(c.categoryId)}"><div class="top"><span class="name">${esc(c.name)}</span>
-      <span class="amt ${c.over ? 'neg' : ''}">${fmt(c.spent)} <span class="budget">/ ${fmt(c.budget)}</span></span></div>
+      <div class="cat-r"><span class="amt ${c.over ? 'neg' : ''}">${fmt(c.spent)} <span class="budget">/ ${fmt(c.budget)}</span></span>${paidBtn}</div></div>
       <div class="bar ${c.over ? 'over' : ''}"><i style="width:${pct}%"></i></div></div>`;
   });
   h += '</div><h2>Movimenti</h2><div class="card">';
@@ -80,7 +99,36 @@ async function renderMese() {
   $('#opening').onclick = () => editNumber('Saldo iniziale', m.openingBalance, (v) => S.setOpeningBalance(id, v));
   view.querySelectorAll('[data-cat]').forEach((el) => {
     const c = m.byCategory.find((x) => String(x.categoryId) === el.dataset.cat);
-    el.onclick = () => editNumber('Budget previsto: ' + c.name, c.budget, (v) => S.setBudget(id, c.categoryId, v));
+    el.onclick = (ev) => {
+      if (ev.target.closest('.paid-btn')) return;
+      editNumber('Budget previsto: ' + c.name, c.budget, (v) => S.setBudget(id, c.categoryId, v));
+    };
+  });
+  view.querySelectorAll('[data-paid]').forEach((btn) => {
+    btn.onclick = (ev) => {
+      ev.stopPropagation();
+      const c = m.byCategory.find((x) => String(x.categoryId) === btn.dataset.paid);
+      if (!c || c.budget <= 0 || c.spent >= c.budget) return;
+      guard(async () => {
+        const curMonth = todayStr().slice(0, 7);
+        const created = await S.addEntry({
+          monthId: id,
+          date: id === curMonth ? todayStr() : id + '-01',
+          type: 'expense',
+          amount: c.budget,
+          categoryId: c.categoryId,
+          note: ''
+        });
+        await render();
+        toast(c.name + ' segnato pagato', {
+          label: 'Annulla',
+          onClick: () => guard(async () => {
+            await S.deleteEntry(created.id);
+            await render();
+          })
+        });
+      });
+    };
   });
   view.querySelectorAll('[data-entry]').forEach((el) => {
     el.onclick = () => entryForm(entries.find((x) => String(x.id) === el.dataset.entry));
